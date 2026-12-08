@@ -1,0 +1,33 @@
+# macOS
+.DS_Store
+.AppleDouble
+
+# Xcode local state and build products
+**/xcuserdata/
+*.xcuserstate
+DerivedData/
+build/
+.build/
+*.xcarchive/
+*.dSYM/
+*.dSYM.zip
+*.ipa
+*.log
+
+# Local credentials and signing files
+.env
+.env.*
+!.env.example
+*.p8
+*.p12
+*.pfx
+*.key
+*.pem
+*.mobileprovision
+*.provisionprofile
+*.jks
+*.keystore
+
+# Python tooling caches
+__pycache__/
+*.pyc

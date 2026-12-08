@@ -1,0 +1,203 @@
+// UI checks run in an isolated native QA app; production server routing is not exercised.
+import XCTest
+final class QAUITests: XCTestCase {
+    func shot(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+    func findText(_ app: XCUIApplication, _ text: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+    func reveal(_ app: XCUIApplication, _ text: String) -> Bool {
+        for _ in 0..<4 {
+            if findText(app, text).exists { return true }
+            app.swipeUp()
+        }
+        return findText(app, text).exists
+    }
+    func enter(_ app: XCUIApplication, type: String, amount: String, note: String) {
+        app.buttons["Add transaction"].firstMatch.tap()
+        XCTAssertTrue(app.textFields["Amount"].waitForExistence(timeout: 3))
+        app.buttons[type].tap()
+        app.textFields["Amount"].tap()
+        app.textFields["Amount"].typeText(amount)
+        app.textFields["Optional"].tap()
+        app.textFields["Optional"].typeText(note)
+        app.swipeUp()
+        app.buttons["Save " + type.lowercased()].tap()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 3))
+    }
+    func testNativeFlow() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: 5))
+        shot(app, "01-onboarding")
+        app.buttons["Continue"].tap()
+        XCTAssertTrue(app.staticTexts["Choose your base currency"].waitForExistence(timeout: 3))
+        app.buttons["Continue"].tap()
+        XCTAssertTrue(app.staticTexts["Choose a starter set"].waitForExistence(timeout: 3))
+        app.buttons["Continue"].tap()
+        XCTAssertTrue(app.staticTexts["All set!"].waitForExistence(timeout: 3))
+        app.buttons["Start"].tap()
+        app.tabBars.buttons["Overview"].tap()
+        XCTAssertTrue(app.staticTexts["A fresh start"].waitForExistence(timeout: 3))
+        shot(app, "02-empty-overview")
+        enter(app, type: "Income", amount: "1000", note: "Pay QA")
+        enter(app, type: "Expense", amount: "125", note: "Coffee QA")
+        shot(app, "03-overview-with-data")
+        app.tabBars.buttons["Insights"].tap()
+        XCTAssertTrue(reveal(app, "87,5%") || reveal(app, "87.5%"))
+        XCTAssertTrue(findText(app, "Needs").exists)
+        shot(app, "04-real-insights")
+        app.buttons["7 days"].tap()
+        app.buttons["All time"].tap()
+        app.tabBars.buttons["Activity"].tap()
+        app.textFields["Search activity"].tap()
+        app.textFields["Search activity"].typeText("Coffee QA")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Coffee QA")).firstMatch.waitForExistence(timeout: 3))
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Coffee QA")).firstMatch.tap()
+        let field = app.textFields["Amount"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "75")
+        app.swipeUp()
+        app.buttons["Save changes"].tap()
+        app.tabBars.buttons["Insights"].tap()
+        XCTAssertTrue(reveal(app, "92,5%") || reveal(app, "92.5%"))
+        app.launchArguments = []
+        app.terminate()
+        app.launch()
+        app.tabBars.buttons["Overview"].tap()
+        XCTAssertTrue(findText(app, "925").waitForExistence(timeout: 3))
+        app.tabBars.buttons["Settings"].tap()
+        shot(app, "05-settings")
+        app.buttons.containing(.staticText, identifier: "Accounts").firstMatch.tap()
+        app.buttons["Add account"].tap()
+        app.textFields["Name"].tap()
+        app.textFields["Name"].typeText("Savings QA")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Savings QA"].waitForExistence(timeout: 3))
+        shot(app, "06-accounts")
+        app.buttons["Done"].tap()
+        app.buttons.containing(.staticText, identifier: "Categories").firstMatch.tap()
+        XCTAssertTrue(app.buttons["Add category"].waitForExistence(timeout: 3))
+        app.buttons["Add category"].tap()
+        app.textFields["Name"].tap()
+        app.textFields["Name"].typeText("Books QA")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Books QA"].waitForExistence(timeout: 3))
+        app.buttons["Done"].tap()
+        app.swipeUp()
+        app.buttons.containing(.staticText, identifier: "Help & support").firstMatch.tap()
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 10))
+        shot(app, "07-support")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons.containing(.staticText, identifier: "Reset financial data").firstMatch.waitForExistence(timeout: 3))
+        app.buttons.containing(.staticText, identifier: "Reset financial data").firstMatch.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 3))
+        app.alerts.buttons["Reset"].tap()
+        app.tabBars.buttons["Overview"].tap()
+        XCTAssertTrue(app.staticTexts["A fresh start"].waitForExistence(timeout: 3))
+        shot(app, "08-after-reset")
+    }
+    func testSupportAndReset() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset"]
+        app.launch()
+        for _ in 0..<3 { app.buttons["Continue"].tap() }
+        app.buttons["Start"].tap()
+        app.tabBars.buttons["Settings"].tap()
+        app.swipeUp()
+        app.buttons.containing(.staticText, identifier: "Reset financial data").firstMatch.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 3))
+        app.alerts.buttons["Reset"].tap()
+        app.buttons.containing(.staticText, identifier: "Help & support").firstMatch.tap()
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 5))
+        app.buttons.containing(.staticText, identifier: "Reset financial data").firstMatch.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 3))
+        app.alerts.buttons["Cancel"].tap()
+    }
+
+    func fill(_ field: XCUIElement, _ value: String) {
+        field.tap()
+        let old = field.value as? String ?? ""
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + value)
+    }
+    func testCashRunway() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--qa-reset"]
+        app.launch()
+        for _ in 0..<3 { app.buttons["Continue"].tap() }
+        app.buttons["Start"].tap()
+        XCTAssertTrue(app.buttons["Create cash plan"].waitForExistence(timeout: 3))
+        app.tabBars.buttons["Overview"].tap()
+        enter(app, type: "Income", amount: "1000", note: "Opening cash QA")
+        app.tabBars.buttons["Runway"].tap()
+        app.buttons["Create cash plan"].tap()
+        fill(app.textFields["plan.reserve"], "100")
+        fill(app.textFields["plan.daily"], "20")
+        app.buttons["Save plan"].tap()
+        let capacity = app.staticTexts["runway.dailyCapacity"]
+        XCTAssertTrue(capacity.waitForExistence(timeout: 3))
+        XCTAssertEqual(capacity.label.filter { $0.isNumber }, "6000")
+        app.buttons["Add entry"].tap()
+        app.textFields["Entry name"].tap()
+        app.textFields["Entry name"].typeText("Rent QA")
+        app.textFields["Planned amount"].tap()
+        app.textFields["Planned amount"].typeText("250")
+        app.buttons["Save entry"].tap()
+        XCTAssertEqual(capacity.label.filter { $0.isNumber }, "4333")
+        app.buttons["Add entry"].tap()
+        app.buttons["Income"].tap()
+        app.textFields["Entry name"].tap()
+        app.textFields["Entry name"].typeText("Invoice QA")
+        app.textFields["Planned amount"].tap()
+        app.textFields["Planned amount"].typeText("300")
+        app.buttons["Save entry"].tap()
+        XCTAssertEqual(capacity.label.filter { $0.isNumber }, "6333")
+        shot(app, "cash-runway-forecast")
+        app.buttons["What if?"].tap()
+        fill(app.textFields["Purchase amount"], "900")
+        app.buttons["Apply scenario"].tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "runway.status").firstMatch.label.contains("Below reserve"))
+        app.buttons["Clear"].tap()
+        XCTAssertEqual(capacity.label.filter { $0.isNumber }, "6333")
+        app.buttons["Record Rent QA"].tap()
+        XCTAssertTrue(app.buttons["Record"].waitForExistence(timeout: 3))
+        app.buttons["Record"].tap()
+        app.tabBars.buttons["Overview"].tap()
+        XCTAssertTrue(findText(app, "750").waitForExistence(timeout: 3))
+        app.tabBars.buttons["Activity"].tap()
+        XCTAssertTrue(findText(app, "Rent QA").waitForExistence(timeout: 3))
+        app.tabBars.buttons["Runway"].tap()
+        app.buttons["Find a purchase window"].tap()
+        app.textFields["Purchase price"].tap()
+        app.textFields["Purchase price"].typeText("600")
+        app.buttons["Find dates"].tap()
+        XCTAssertTrue(app.staticTexts["Income on time"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["Does not fit within this period"].exists)
+        shot(app, "cash-runway-purchase-window")
+        app.buttons["Done"].tap()
+        app.buttons["runway.stress.cash-only"].tap()
+        XCTAssertEqual(capacity.label.filter { $0.isNumber }, "4333")
+        shot(app, "cash-runway-income-stress")
+        app.launchArguments = []
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["Adjust plan"].waitForExistence(timeout: 3))
+        XCTAssertEqual(app.staticTexts["runway.dailyCapacity"].label.filter { $0.isNumber }, "6333")
+        app.tabBars.buttons["Settings"].tap()
+        app.swipeUp()
+        app.buttons.containing(.staticText, identifier: "Reset financial data").firstMatch.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 3))
+        app.alerts.buttons["Reset"].tap()
+        app.tabBars.buttons["Runway"].tap()
+        XCTAssertTrue(app.buttons["Create cash plan"].waitForExistence(timeout: 3))
+    }
+
+}
