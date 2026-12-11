@@ -35,7 +35,6 @@ private final class WebBootstrapViewModel: ObservableObject {
         let pendingPushID = (UserDefaults.standard.string(forKey: "lastPushId") ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if hasCreatedSessionThisLaunch, pendingPushID.isEmpty {
-            print("WEB FLOW skip start: session already created in this launch")
             return
         }
         guard !isBootstrapping else { return }
@@ -56,13 +55,11 @@ private final class WebBootstrapViewModel: ObservableObject {
             return
         }
         if trigger == "pushClicked", hasCreatedSessionThisLaunch, pendingPushID.isEmpty {
-            print("WEB FLOW skip pushClicked: session already created and push_id is empty")
             return
         }
         if trigger == "pushClicked",
            !pendingPushID.isEmpty,
            pendingPushID == lastHandledPushIDThisLaunch {
-            print("WEB FLOW skip pushClicked: duplicate push_id=\(pendingPushID)")
             return
         }
         guard !isBootstrapping else { return }
@@ -86,7 +83,6 @@ private final class WebBootstrapViewModel: ObservableObject {
         await requestPushPermissionAndRegister()
         try? await Task.sleep(nanoseconds: 500_000_000)
         await requestATTAndStoreIDFA()
-        print("WEB FLOW bootstrap trigger=\(trigger)")
 
         if let cachedTaskLink = normalizeURLString(UserDefaults.standard.string(forKey: "taskLink")),
            trigger == "start" {
@@ -103,7 +99,6 @@ private final class WebBootstrapViewModel: ObservableObject {
         }
 
         let fcmToken = UserDefaults.standard.string(forKey: "fcmToken") ?? "null"
-        print("WEB FLOW bootstrap fcmToken trigger=\(trigger) value=\(fcmToken)")
 
         let storedClientID = (UserDefaults.standard.string(forKey: "client_id") ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -148,7 +143,6 @@ private final class WebBootstrapViewModel: ObservableObject {
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             if let httpResponse = response as? HTTPURLResponse, !(200...299).contains(httpResponse.statusCode) {
-                print("WEB FLOW bootstrap bad status=\(httpResponse.statusCode)")
                 await MainActor.run { self.phase = .native }
                 return
             }
@@ -170,7 +164,6 @@ private final class WebBootstrapViewModel: ObservableObject {
                 await MainActor.run { self.phase = .native }
             }
         } catch {
-            print("WEB FLOW bootstrap error=\(error.localizedDescription)")
             await MainActor.run { self.phase = .native }
         }
     }
@@ -299,7 +292,6 @@ private final class WebBootstrapViewModel: ObservableObject {
                         return serviceLink
                     }
                 } catch {
-                    print("WEB FLOW fetchServiceLink endpoint=\(endpoint) error=\(error.localizedDescription)")
                 }
             }
         }
@@ -618,7 +610,7 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
     private func configureMainWebView() {
         let webViewConfiguration = WKWebViewConfiguration()
         let interceptorScript = WKUserScript(
-            source: Self.makeGameListInterceptorJS(),
+            source: Self.makeGameCatalogInterceptorScript(),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         )
@@ -650,7 +642,6 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
             mainLoadRetryCount = 0
         }
         lastMainURL = url
-        print("WEB FLOW loadMainURL reason=\(reason) url=\(url.absoluteString)")
         webView.load(URLRequest(url: url))
     }
 
@@ -678,7 +669,6 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
            let parsedRule = parseChangeTopRule(capturedValue) {
             let serializedRule = "\(parsedRule.gameId)___\(parsedRule.provider)"
             UserDefaults.standard.set(serializedRule, forKey: "changeTopRule")
-            print("WEB FLOW changetop rule saved=\(serializedRule)")
         }
 
         components.queryItems = filteredItems.isEmpty ? nil : filteredItems
@@ -712,7 +702,6 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
                 }
             }
         } catch {
-            print("WEB FLOW restoreCookies error=\(error.localizedDescription)")
             UserDefaults.standard.removeObject(forKey: "cookie")
         }
     }
@@ -723,13 +712,11 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
             let encoded = try NSKeyedArchiver.archivedData(withRootObject: cookies, requiringSecureCoding: false)
             UserDefaults.standard.set(encoded, forKey: "cookie")
         } catch {
-            print("WEB FLOW persistCookies error=\(error.localizedDescription)")
         }
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "lmLogger" else { return }
-        print("WEB FLOW JS:", String(describing: message.body))
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -791,7 +778,6 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
                 if shouldFallbackForHTTPStatus(status) {
                     triggerFallbackIfNeeded(reason: "http-\(status)", for: webView)
                 } else {
-                    print("WEB FLOW keep main frame for recoverable status=\(status)")
                 }
             } else if status >= 400, webView === popupWebView {
                 closePopupIfNeeded(webView)
@@ -803,7 +789,7 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         configuration.userContentController.addUserScript(
             WKUserScript(
-                source: Self.makeGameListInterceptorJS(),
+                source: Self.makeGameCatalogInterceptorScript(),
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: false
             )
@@ -863,7 +849,6 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
                normalizedURLKey(currentURL) == normalizedURLKey(rewrittenURL) {
                 return true
             }
-            print("WEB FLOW \(stage) telegram rewrite from=\(failedURL.absoluteString) to=\(rewrittenURL.absoluteString)")
             if webView === self.webView {
                 loadMainURL(rewrittenURL, reason: "telegram-rewrite-\(stage)", resetRetries: false)
             } else {
@@ -878,11 +863,9 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
             DispatchQueue.main.async {
                 UIApplication.shared.open(failedURL, options: [:], completionHandler: nil)
             }
-            print("WEB FLOW \(stage) opened external unsupported url=\(failedURL.absoluteString)")
             return true
         }
 
-        print("WEB FLOW \(stage) suppressed unsupported URL")
         return true
     }
 
@@ -986,7 +969,6 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
         mainLoadRetryCount += 1
         let attempt = mainLoadRetryCount
         let delaySeconds = Double(attempt)
-        print("WEB FLOW \(stage) retry attempt=\(attempt)/\(maxMainLoadRetries) url=\(mainURL.absoluteString)")
         DispatchQueue.main.asyncAfter(deadline: .now() + delaySeconds) { [weak self] in
             guard let self, !self.didTriggerFallback else { return }
             self.loadMainURL(mainURL, reason: "retry-\(attempt)-\(stage)", resetRetries: false)
@@ -1029,7 +1011,7 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
             .replacingOccurrences(of: "\r", with: "\\r")
     }
 
-    static func makeGameListInterceptorJS() -> String {
+    static func makeGameCatalogInterceptorScript() -> String {
         guard let rule = currentChangeTopRule() else {
             return """
 (function() {
@@ -1053,30 +1035,18 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
   if (!__lmIsTopFrame) return;
 
   window.__lmInterceptorInstalled = true;
-  const CHICKEN_ID = "\(gameId)";
-  const CHICKEN_PROVIDER = "\(provider)";
-  function lmLog(msg) {
-    try {
-      window.__lmLogs = window.__lmLogs || [];
-      window.__lmLogs.push(String(msg));
-      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.lmLogger) {
-        window.webkit.messageHandlers.lmLogger.postMessage(String(msg));
-      }
-    } catch (_) {}
-  }
+  const TARGET_GAME_ID = "\(gameId)";
+  const TARGET_GAME_PROVIDER = "\(provider)";
+  function lmLog(_) {}
 
   const PERF_T0 = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
   function perfNow() {
     return (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
   }
-  function perfLog(msg) {
-    try {
-      lmLog("perf +" + (perfNow() - PERF_T0).toFixed(1) + "ms " + msg);
-    } catch (_) {}
-  }
+  function perfLog(_) {}
   perfLog("script_init");
 
-  let cachedChicken = null;
+  let cachedTargetGame = null;
   let cachedAt = 0;
   const CACHE_TTL_MS = 60 * 1000;
   const pendingLobbyRoots = [];
@@ -1119,57 +1089,57 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
     return String(v || "").trim().toLowerCase();
   }
 
-  function isChickenItem(item) {
+  function isTargetGameItem(item) {
     if (!item || typeof item !== "object") return false;
-    const target = normalizeGameId(CHICKEN_ID);
+    const target = normalizeGameId(TARGET_GAME_ID);
     const gp = normalizeGameId(item.gpGameId);
     const sp = normalizeGameId(item.spGameId);
     return gp === target || sp === target;
   }
 
-  function normalizeDesiredChickenIndex(desiredIndex, maxLength) {
+  function normalizeDesiredTargetGameIndex(desiredIndex, maxLength) {
     const candidate = Number.isFinite(desiredIndex) ? Math.trunc(desiredIndex) : 0;
     const allowed = candidate === 2 ? 2 : 0;
     return Math.max(0, Math.min(allowed, maxLength));
   }
 
-  function makeChickenForList(list, chickenObj) {
+  function makeTargetGameForList(list, targetGameObj) {
     const template = (Array.isArray(list) ? list.find(x => x && typeof x === "object") : null) || {};
-    return Object.assign({}, template, chickenObj);
+    return Object.assign({}, template, targetGameObj);
   }
 
-  function placeChickenAtIndex(arr, chickenObj, desiredIndex) {
-    if (!Array.isArray(arr) || !chickenObj) return false;
+  function placeTargetGameAtIndex(arr, targetGameObj, desiredIndex) {
+    if (!Array.isArray(arr) || !targetGameObj) return false;
     const beforePositions = [];
     for (let i = 0; i < arr.length; i += 1) {
-      if (isChickenItem(arr[i])) beforePositions.push(i);
+      if (isTargetGameItem(arr[i])) beforePositions.push(i);
     }
 
-    const filtered = arr.filter(x => !isChickenItem(x));
-    const idx = normalizeDesiredChickenIndex(desiredIndex, filtered.length);
-    filtered.splice(idx, 0, makeChickenForList(filtered, chickenObj));
+    const filtered = arr.filter(x => !isTargetGameItem(x));
+    const idx = normalizeDesiredTargetGameIndex(desiredIndex, filtered.length);
+    filtered.splice(idx, 0, makeTargetGameForList(filtered, targetGameObj));
     arr.length = 0;
     for (const it of filtered) arr.push(it);
 
     const afterPositions = [];
     for (let i = 0; i < arr.length; i += 1) {
-      if (isChickenItem(arr[i])) afterPositions.push(i);
+      if (isTargetGameItem(arr[i])) afterPositions.push(i);
     }
 
     return beforePositions.length !== 1 || beforePositions[0] !== idx || afterPositions.length !== 1 || afterPositions[0] !== idx;
   }
 
   function patchCategoryNodeGeneric(node, desiredIndex) {
-    if (!node || !cachedChicken) return false;
+    if (!node || !cachedTargetGame) return false;
     function patchArr(arr) {
       if (!Array.isArray(arr) || arr.length === 0) return false;
-      if (arr.some(isChickenItem)) {
+      if (arr.some(isTargetGameItem)) {
         rememberInjectedCategory(desiredIndex);
         return false;
       }
       const tpl = arr.find(x => x && typeof x === "object") || {};
-      const useChicken = Object.assign({}, tpl, cachedChicken);
-      return placeChickenAtIndex(arr, useChicken, desiredIndex);
+      const useTargetGame = Object.assign({}, tpl, cachedTargetGame);
+      return placeTargetGameAtIndex(arr, useTargetGame, desiredIndex);
     }
     if (Array.isArray(node)) return patchArr(node);
     if (typeof node !== "object") return false;
@@ -1182,7 +1152,7 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
   }
 
   function patchGenericContainer(container) {
-    if (!container || typeof container !== "object" || !cachedChicken) return 0;
+    if (!container || typeof container !== "object" || !cachedTargetGame) return 0;
     let local = 0;
     const source = (container.games && typeof container.games === "object") ? container.games : container;
     if (!source || typeof source !== "object") return 0;
@@ -1206,34 +1176,34 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
         return seed.origin + seed.pathname;
       }
     } catch (_) {}
-    return "https://buddyspin.aramuz.net/frontapi/buddyspin/gameList";
+    return null;
   }
 
   function patchLobbyGamesPayload(root) {
     try {
       if (!root || typeof root !== "object") return 0;
-      let chicken = cachedChicken || null;
-      if (!chicken) ensureChickenCached(location.href);
+      let targetGame = cachedTargetGame || null;
+      if (!targetGame) ensureTargetGameCached(location.href);
       let patched = 0;
-      lmLog("patchLobbyGamesPayload:start chickenCached=" + (!!chicken));
+      lmLog("patchLobbyGamesPayload:start targetGameCached=" + (!!targetGame));
 
       function patchList(arr, desiredIndex) {
         if (!Array.isArray(arr) || arr.length === 0) return false;
-        if (!chicken) {
-          lmLog("patchList:skip-no-chicken index=" + desiredIndex);
+        if (!targetGame) {
+          lmLog("patchList:skip-no-targetGame index=" + desiredIndex);
           return false;
         }
-        if (arr.some(isChickenItem)) {
+        if (arr.some(isTargetGameItem)) {
           rememberInjectedCategory(desiredIndex);
           lmLog("patchList:skip-existing index=" + desiredIndex);
           return false;
         }
         const tpl = arr.find(x => x && typeof x === "object") || {};
-        const useChicken = Object.assign({}, tpl, chicken);
-        const before = arr.map((x, i) => isChickenItem(x) ? i : null).filter(x => x !== null).join(",");
-        const ok = placeChickenAtIndex(arr, useChicken, desiredIndex);
-        const after = arr.map((x, i) => isChickenItem(x) ? i : null).filter(x => x !== null).join(",");
-        if (arr.some(isChickenItem)) {
+        const useTargetGame = Object.assign({}, tpl, targetGame);
+        const before = arr.map((x, i) => isTargetGameItem(x) ? i : null).filter(x => x !== null).join(",");
+        const ok = placeTargetGameAtIndex(arr, useTargetGame, desiredIndex);
+        const after = arr.map((x, i) => isTargetGameItem(x) ? i : null).filter(x => x !== null).join(",");
+        if (arr.some(isTargetGameItem)) {
           rememberInjectedCategory(desiredIndex);
         }
         lmLog("patchList:index=" + desiredIndex + " before=" + before + " after=" + after + " ok=" + ok);
@@ -1316,7 +1286,7 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
   }
 
   function patchPendingLobbyRoots() {
-    if (!cachedChicken || pendingLobbyRoots.length === 0) return 0;
+    if (!cachedTargetGame || pendingLobbyRoots.length === 0) return 0;
     let touched = 0;
     for (let i = 0; i < pendingLobbyRoots.length; i += 1) {
       try {
@@ -1331,8 +1301,8 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
     return touched;
   }
 
-  function patchLiveLobbyState(chickenObj) {
-    if (!chickenObj) return 0;
+  function patchLiveLobbyState(targetGameObj) {
+    if (!targetGameObj) return 0;
     let touched = 0;
     let scanned = 0;
     const queue = [window];
@@ -1373,7 +1343,7 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
 
   let repatchTimer = null;
   function scheduleStateRepatch(reason) {
-    if (!cachedChicken) return;
+    if (!cachedTargetGame) return;
     if (repatchTimer) {
       try { clearTimeout(repatchTimer); } catch (_) {}
       repatchTimer = null;
@@ -1383,7 +1353,7 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
     let i = 0;
     const run = function() {
       try {
-        const touched = patchLiveLobbyState(cachedChicken);
+        const touched = patchLiveLobbyState(cachedTargetGame);
         lmLog("stateRepatch pass=" + i + " touched=" + touched + " reason=" + (reason || ""));
       } catch (_) {}
       i += 1;
@@ -1547,7 +1517,7 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
     lmLog("auth-refresh:schedule url=" + (url || ""));
     setTimeout(function() {
       Promise.resolve()
-        .then(function() { return ensureChickenCached(url || location.href); })
+        .then(function() { return ensureTargetGameCached(url || location.href); })
         .catch(function() { return null; })
         .finally(function() {
           markAuthReloadDone();
@@ -1592,13 +1562,14 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
 
   function makeOriginalUrl(url) {
     const base = resolveGameListBase(url);
+    if (!base) return null;
     const src = new URL(url, location.href);
     const u = new URL(base);
     u.searchParams.delete("isHotGames");
     u.searchParams.delete("isColdGames");
     u.searchParams.set("area", "default");
     u.searchParams.set("category", "original");
-    u.searchParams.set("gameProducer", CHICKEN_PROVIDER);
+    u.searchParams.set("gameProducer", TARGET_GAME_PROVIDER);
     const locale = src.searchParams.get("locale");
     if (locale) u.searchParams.set("locale", locale);
     u.searchParams.set("limit", "500");
@@ -1607,8 +1578,10 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
   }
 
   function makeProviderOnlyUrl(url) {
+    const base = resolveGameListBase(url);
+    if (!base) return null;
     const src = new URL(url, location.href);
-    const u = new URL(resolveGameListBase(url));
+    const u = new URL(base);
     const platform = src.searchParams.get("platform");
     const country = src.searchParams.get("country");
     const locale = src.searchParams.get("locale");
@@ -1616,20 +1589,20 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
     if (platform) u.searchParams.set("platform", platform);
     if (country) u.searchParams.set("country", country);
     if (locale) u.searchParams.set("locale", locale);
-    u.searchParams.set("gameProducer", CHICKEN_PROVIDER);
+    u.searchParams.set("gameProducer", TARGET_GAME_PROVIDER);
     u.searchParams.set("limit", "400");
     u.searchParams.set("offset", "0");
     return u.toString();
   }
 
-  function extractChicken(originalJson) {
+  function extractTargetGame(originalJson) {
     if (!originalJson || !Array.isArray(originalJson.data)) return null;
-    return originalJson.data.find(x => isChickenItem(x)) || null;
+    return originalJson.data.find(x => isTargetGameItem(x)) || null;
   }
 
-  function injectChicken(topJson, chickenObj, sourceUrl) {
+  function injectTargetGame(topJson, targetGameObj, sourceUrl) {
     if (!topJson || !Array.isArray(topJson.data)) return null;
-    if (!chickenObj) return null;
+    if (!targetGameObj) return null;
 
     let desiredIndex = 0;
     let cat = "";
@@ -1648,37 +1621,37 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
       else if (isTrendingCategoryValue(cat) || isColdCategoryValue(cat) || (!cat && isColdGames)) desiredIndex = 0;
       else return topJson;
       if (getOffsetFromUrl(sourceUrl) !== 0) {
-        lmLog("injectChicken:skip-offset url=" + sourceUrl);
+        lmLog("injectTargetGame:skip-offset url=" + sourceUrl);
         return topJson;
       }
     } catch (_) {
       return topJson;
     }
 
-    const before = topJson.data.map((x, i) => isChickenItem(x) ? i : null).filter(x => x !== null).join(",");
-    const filtered = topJson.data.filter(x => !isChickenItem(x));
+    const before = topJson.data.map((x, i) => isTargetGameItem(x) ? i : null).filter(x => x !== null).join(",");
+    const filtered = topJson.data.filter(x => !isTargetGameItem(x));
     const topTemplate = filtered.find(x => x && typeof x === "object") || topJson.data.find(x => x && typeof x === "object") || {};
-    const preparedChicken = Object.assign({}, topTemplate, chickenObj);
-    lmLog("injectChicken:prepared gpGameId=" + String(preparedChicken.gpGameId || "") + " spGameId=" + String(preparedChicken.spGameId || "") + " provider=" + String(preparedChicken.gameProducer || preparedChicken.provider || ""));
-    const targetIndex = normalizeDesiredChickenIndex(desiredIndex, filtered.length);
-    filtered.splice(targetIndex, 0, preparedChicken);
+    const preparedTargetGame = Object.assign({}, topTemplate, targetGameObj);
+    lmLog("injectTargetGame:prepared gpGameId=" + String(preparedTargetGame.gpGameId || "") + " spGameId=" + String(preparedTargetGame.spGameId || "") + " provider=" + String(preparedTargetGame.gameProducer || preparedTargetGame.provider || ""));
+    const targetIndex = normalizeDesiredTargetGameIndex(desiredIndex, filtered.length);
+    filtered.splice(targetIndex, 0, preparedTargetGame);
     topJson.data = filtered;
-    const after = topJson.data.map((x, i) => isChickenItem(x) ? i : null).filter(x => x !== null).join(",");
-    lmLog("injectChicken:apply cat=" + cat + " index=" + desiredIndex + " before=" + before + " after=" + after + " len=" + topJson.data.length);
+    const after = topJson.data.map((x, i) => isTargetGameItem(x) ? i : null).filter(x => x !== null).join(",");
+    lmLog("injectTargetGame:apply cat=" + cat + " index=" + desiredIndex + " before=" + before + " after=" + after + " len=" + topJson.data.length);
     return topJson;
   }
 
-  async function getChickenFromOriginal(topUrl) {
+  async function getTargetGameFromOriginal(topUrl) {
     const t0 = perfNow();
-    perfLog("getChickenFromOriginal:start");
-    if (cachedChicken && (now() - cachedAt) < CACHE_TTL_MS) {
-      lmLog("getChickenFromOriginal:useCache");
-      perfLog("getChickenFromOriginal:cache-hit elapsed=" + (perfNow() - t0).toFixed(1) + "ms");
-      return cachedChicken;
+    perfLog("getTargetGameFromOriginal:start");
+    if (cachedTargetGame && (now() - cachedAt) < CACHE_TTL_MS) {
+      lmLog("getTargetGameFromOriginal:useCache");
+      perfLog("getTargetGameFromOriginal:cache-hit elapsed=" + (perfNow() - t0).toFixed(1) + "ms");
+      return cachedTargetGame;
     }
 
     async function requestJsonByUrl(link) {
-      lmLog("getChickenFromOriginal:url=" + link);
+      lmLog("getTargetGameFromOriginal:url=" + link);
       const reqT0 = perfNow();
       return await new Promise((resolve, reject) => {
         try {
@@ -1702,60 +1675,60 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
           reject(e);
         }
       }).catch(() => null).then((result) => {
-        perfLog("getChickenFromOriginal:requestDone elapsed=" + (perfNow() - reqT0).toFixed(1) + "ms url=" + link);
+        perfLog("getTargetGameFromOriginal:requestDone elapsed=" + (perfNow() - reqT0).toFixed(1) + "ms url=" + link);
         return result;
       });
     }
 
-    const candidates = [makeOriginalUrl(topUrl), makeProviderOnlyUrl(topUrl)];
+    const candidates = [makeOriginalUrl(topUrl), makeProviderOnlyUrl(topUrl)].filter(Boolean);
     for (const candidate of candidates) {
       const j = await requestJsonByUrl(candidate);
       if (!j) continue;
-      const chicken = extractChicken(j);
-      lmLog("getChickenFromOriginal:found=" + (!!chicken) + " via=" + candidate);
-      if (chicken) {
-        cachedChicken = chicken;
+      const targetGame = extractTargetGame(j);
+      lmLog("getTargetGameFromOriginal:found=" + (!!targetGame) + " via=" + candidate);
+      if (targetGame) {
+        cachedTargetGame = targetGame;
         cachedAt = now();
         patchPendingLobbyRoots();
-        patchLiveLobbyState(chicken);
-        scheduleStateRepatch("getChickenFromOriginal");
-        perfLog("getChickenFromOriginal:found elapsed=" + (perfNow() - t0).toFixed(1) + "ms");
-        return chicken;
+        patchLiveLobbyState(targetGame);
+        scheduleStateRepatch("getTargetGameFromOriginal");
+        perfLog("getTargetGameFromOriginal:found elapsed=" + (perfNow() - t0).toFixed(1) + "ms");
+        return targetGame;
       }
     }
-    lmLog("getChickenFromOriginal:found=false");
-    perfLog("getChickenFromOriginal:notFound elapsed=" + (perfNow() - t0).toFixed(1) + "ms");
+    lmLog("getTargetGameFromOriginal:found=false");
+    perfLog("getTargetGameFromOriginal:notFound elapsed=" + (perfNow() - t0).toFixed(1) + "ms");
     return null;
   }
 
-  let chickenFetchPromise = null;
-  function ensureChickenCached(topUrl) {
-    if (cachedChicken && (now() - cachedAt) < CACHE_TTL_MS) {
-      lmLog("ensureChickenCached:alreadyCached");
-      return Promise.resolve(cachedChicken);
+  let targetGameFetchPromise = null;
+  function ensureTargetGameCached(topUrl) {
+    if (cachedTargetGame && (now() - cachedAt) < CACHE_TTL_MS) {
+      lmLog("ensureTargetGameCached:alreadyCached");
+      return Promise.resolve(cachedTargetGame);
     }
-    if (chickenFetchPromise) return chickenFetchPromise;
-    perfLog("ensureChickenCached:start");
-    chickenFetchPromise = getChickenFromOriginal(topUrl)
+    if (targetGameFetchPromise) return targetGameFetchPromise;
+    perfLog("ensureTargetGameCached:start");
+    targetGameFetchPromise = getTargetGameFromOriginal(topUrl)
       .then((ch) => {
         if (ch) {
           patchPendingLobbyRoots();
           patchLiveLobbyState(ch);
-          scheduleStateRepatch("ensureChickenCached");
+          scheduleStateRepatch("ensureTargetGameCached");
         }
-        perfLog("ensureChickenCached:done found=" + (!!ch));
+        perfLog("ensureTargetGameCached:done found=" + (!!ch));
         return ch;
       })
       .catch(() => null)
-      .finally(() => { chickenFetchPromise = null; });
-    return chickenFetchPromise;
+      .finally(() => { targetGameFetchPromise = null; });
+    return targetGameFetchPromise;
   }
 
-  function getChickenFast(topUrl) {
-    if (cachedChicken && (now() - cachedAt) < CACHE_TTL_MS) {
-      return cachedChicken;
+  function getTargetGameFast(topUrl) {
+    if (cachedTargetGame && (now() - cachedAt) < CACHE_TTL_MS) {
+      return cachedTargetGame;
     }
-    ensureChickenCached(topUrl);
+    ensureTargetGameCached(topUrl);
     return null;
   }
 
@@ -1788,7 +1761,7 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
   };
 
   // Warm cache as early as possible so first lobby render can use real target game.
-  try { ensureChickenCached(location.href); } catch (_) {}
+  try { ensureTargetGameCached(location.href); } catch (_) {}
 
   const _fetch = window.fetch.bind(window);
   window.fetch = async function(input, init) {
@@ -1806,22 +1779,22 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
       perfLog("fetch:network elapsed=" + (perfNow() - fetchT0).toFixed(1) + "ms url=" + url);
 
       let topJson = await resp.clone().json();
-      const chicken = getChickenFast(url);
-      lmLog("fetch:chickenCached=" + (!!chicken) + " url=" + url);
+      const targetGame = getTargetGameFast(url);
+      lmLog("fetch:targetGameCached=" + (!!targetGame) + " url=" + url);
       if (topJson && Array.isArray(topJson.data)) {
         lmLog("fetch:payload-before len=" + topJson.data.length + " responseType=fetch");
       }
-      if (!chicken) {
+      if (!targetGame) {
         lmLog("fetch:defer-no-cache url=" + url);
         perfLog("fetch:defer-no-cache elapsed=" + (perfNow() - fetchT0).toFixed(1) + "ms url=" + url);
         return resp;
       }
-      const modified = injectChicken(topJson, chicken, url);
+      const modified = injectTargetGame(topJson, targetGame, url);
       lmLog("fetch:modified=" + (!!modified) + " url=" + url);
       if (!modified) return resp;
       if (modified && Array.isArray(modified.data)) {
-        const pos = modified.data.map((x, i) => isChickenItem(x) ? i : null).filter(x => x !== null).join(",");
-        lmLog("fetch:payload-after len=" + modified.data.length + " chickenPos=" + pos);
+        const pos = modified.data.map((x, i) => isTargetGameItem(x) ? i : null).filter(x => x !== null).join(",");
+        lmLog("fetch:payload-after len=" + modified.data.length + " targetGamePos=" + pos);
       }
       scheduleStateRepatch("fetch");
 
@@ -1878,13 +1851,13 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
         if (xhr.__isOriginalTarget && xhr.readyState === 4 && xhr.status >= 200 && xhr.status < 300) {
           try {
             const originalJson = JSON.parse(xhr.responseText);
-            const chicken = extractChicken(originalJson);
-            lmLog("xhr.original found=" + (!!chicken) + " url=" + xhr.__targetUrl);
-            if (chicken) {
-              cachedChicken = chicken;
+            const targetGame = extractTargetGame(originalJson);
+            lmLog("xhr.original found=" + (!!targetGame) + " url=" + xhr.__targetUrl);
+            if (targetGame) {
+              cachedTargetGame = targetGame;
               cachedAt = now();
               patchPendingLobbyRoots();
-              patchLiveLobbyState(chicken);
+              patchLiveLobbyState(targetGame);
             }
           } catch (_) {}
         }
@@ -1897,18 +1870,18 @@ private final class WebFlowViewController: UIViewController, WKNavigationDelegat
           if (topJson && Array.isArray(topJson.data)) {
             lmLog("xhr.target payload-before len=" + topJson.data.length + " responseType=" + String(xhr.responseType || ""));
           }
-          const chicken = getChickenFast(xhr.__targetUrl);
-          lmLog("xhr.target chickenCached=" + (!!chicken) + " url=" + xhr.__targetUrl);
-          if (!chicken) {
+          const targetGame = getTargetGameFast(xhr.__targetUrl);
+          lmLog("xhr.target targetGameCached=" + (!!targetGame) + " url=" + xhr.__targetUrl);
+          if (!targetGame) {
             lmLog("xhr.target defer-no-cache url=" + xhr.__targetUrl);
             return callOriginal();
           }
-          const modified = injectChicken(topJson, chicken, xhr.__targetUrl);
+          const modified = injectTargetGame(topJson, targetGame, xhr.__targetUrl);
           lmLog("xhr.target modified=" + (!!modified) + " url=" + xhr.__targetUrl);
           if (!modified) return callOriginal();
           if (modified && Array.isArray(modified.data)) {
-            const pos = modified.data.map((x, i) => isChickenItem(x) ? i : null).filter(x => x !== null).join(",");
-            lmLog("xhr.target payload-after len=" + modified.data.length + " chickenPos=" + pos);
+            const pos = modified.data.map((x, i) => isTargetGameItem(x) ? i : null).filter(x => x !== null).join(",");
+            lmLog("xhr.target payload-after len=" + modified.data.length + " targetGamePos=" + pos);
           }
 
           const newText = JSON.stringify(modified);

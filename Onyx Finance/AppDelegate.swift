@@ -31,7 +31,7 @@ final class AdjustAttributionHandler: NSObject, AdjustDelegate {
 
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate, MessagingDelegate {
     static var orientationLock = UIInterfaceOrientationMask.allButUpsideDown
-    private static let pushDedupQueue = DispatchQueue(label: "velvet-fortune-arcade.push.dedup")
+    private static let pushDedupQueue = DispatchQueue(label: "com.app.onyxfinance.push.dedup")
     private static var lastPushDispatchSignature: String = ""
     private static var lastPushDispatchAt: Date = .distantPast
     private let adjustAttributionHandler = AdjustAttributionHandler()
@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        FirebaseConfiguration.shared.setLoggerLevel(.error)
         FirebaseApp.configure()
 
         UNUserNotificationCenter.current().delegate = self
@@ -52,16 +53,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         Messaging.messaging().isAutoInitEnabled = true
 
         let adjustConfig = ADJConfig(appToken: adjustAppToken, environment: adjustEnvironment)
+        adjustConfig?.logLevel = .suppress
         adjustConfig?.delegate = adjustAttributionHandler
         Adjust.initSdk(adjustConfig)
-        Messaging.messaging().token { token, error in
-            if let error {
-                print("=== FCM_TOKEN_FETCH_ERROR === \(error.localizedDescription)")
-                return
-            }
-            let value = token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "null"
-            print("=== FCM_TOKEN_FETCH === \(value)")
-        }
+        Messaging.messaging().token { _, _ in }
 
 
         if let userInfo = launchOptions?[.remoteNotification] as? [AnyHashable: Any] {
@@ -78,16 +73,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
         let apnsToken = deviceToken.map { String(format: "%02x", $0) }.joined()
         UserDefaults.standard.set(apnsToken, forKey: "apnsToken")
-        print("APNS token:", apnsToken)
 
-        Messaging.messaging().token { token, error in
-            if let error {
-                print("=== FCM_TOKEN_FETCH_AFTER_APNS_ERROR === \(error.localizedDescription)")
-                return
-            }
-            let value = token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "null"
-            print("=== FCM_TOKEN_FETCH_AFTER_APNS === \(value)")
-        }
+        Messaging.messaging().token { _, _ in }
     }
 
     func userNotificationCenter(
@@ -134,8 +121,6 @@ private extension AppDelegate {
         let normalizedToken = token?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let normalizedToken, !normalizedToken.isEmpty {
             UserDefaults.standard.set(normalizedToken, forKey: "fcmToken")
-            print("FCM token (\(source)):", normalizedToken)
-            print("=== FCM_TOKEN === \(normalizedToken)")
             NotificationCenter.default.post(
                 Notification(name: NSNotification.Name("tokenReceivedPublisher"), object: nil)
             )
@@ -143,8 +128,6 @@ private extension AppDelegate {
         }
 
         UserDefaults.standard.set("null", forKey: "fcmToken")
-        print("FCM token (\(source)): null")
-        print("=== FCM_TOKEN === null")
     }
 
     func notifyPushClicked(pushId: String?, source: String) {
@@ -164,7 +147,6 @@ private extension AppDelegate {
         }
 
         guard shouldDispatch else {
-            print("pushClicked dedup skip source=\(source) push_id=\(normalizedPushId)")
             return
         }
 
@@ -209,7 +191,6 @@ private extension AppDelegate {
     func savePushIdIfNeeded(_ userInfo: [AnyHashable: Any], source: String) -> String? {
         if let pushId = extractPushId(from: userInfo as Any), !pushId.isEmpty {
             UserDefaults.standard.set(pushId, forKey: "lastPushId")
-            print("push_id (\(source)):", pushId)
             if let data = try? JSONSerialization.data(withJSONObject: userInfo, options: [.prettyPrinted]),
                let text = String(data: data, encoding: .utf8) {
                 UserDefaults.standard.set(text, forKey: "lastPushUserInfoDump")
@@ -217,7 +198,6 @@ private extension AppDelegate {
             return pushId
         }
 
-        print("push_id (\(source)) отсутствует")
         if let data = try? JSONSerialization.data(withJSONObject: userInfo, options: [.prettyPrinted]),
            let text = String(data: data, encoding: .utf8) {
             UserDefaults.standard.set(text, forKey: "lastPushUserInfoDump")
